@@ -30,8 +30,9 @@ Convención del equipo (ramas y commits en inglés, minúsculas, números y '-')
   commit: <tipo>(<ámbito>): [<id>] <descripción>   ([<id>] solo si hay ID de tarea)
           tipos: feat|fix|security|refactor|perf|test|docs|build|ci|chore|style
           descripción en imperativo (add, fix, remove), empieza en minúscula,
-          sin punto final y cabecera de menos de 72 caracteres + 8. Solo la
-          cabecera va en inglés: de la tercera línea al final van bullets
+          sin punto final y cabecera generada de 72 caracteres como máximo;
+          con el prefijo [<id>] añadido, 72+8 como máximo (si se pasa, se
+          recorta por palabras). Solo la cabecera va en inglés: de la tercera línea al final van bullets
           '* ' en español (voz pasiva), como antes.
   rama:   <tipo>/issue-<id>/<descripcion-corta>
           tipos: feature|fix|hotfix|refactor|security|docs|test|chore
@@ -146,6 +147,9 @@ COMMIT_TO_BRANCH_TYPE = {
   "feat": "feature", "fix": "fix", "security": "security", "refactor": "refactor", "perf": "refactor",
   "test": "test", "docs": "docs", "build": "chore", "ci": "chore", "chore": "chore", "style": "chore",
 }
+# Límite de la cabecera que escribe el modelo (sin el prefijo [<id>])
+HEADER_GEN_MAX = 72
+# Límite de la cabecera final, tras añadir '[<id>] ' (8 caracteres con un ID de 5 dígitos)
 HEADER_MAX = 72+8
 # El ID de tarea opcional ([45315]) va tras los dos puntos y no forma parte de la descripción
 HEADER_RE = re.compile(rf"^({'|'.join(VALID_TYPES)})\(([a-z0-9]+(?:[-/][a-z0-9]+)*)\): (?:\[\d+\] )?(\S.*)$")
@@ -165,7 +169,7 @@ Reglas de la PRIMERA LÍNEA (cabecera), SIEMPRE EN INGLÉS:
 - type: feat|fix|security|refactor|perf|test|docs|build|ci|chore|style
 - scope: módulo/área tocada, solo minúsculas, números y "-" (p. ej. mailchimp, api, git-diff).
 - description: en inglés, modo imperativo (add, fix, remove, validate...), empieza en minúscula,
-  sin punto final, sin acentos; la línea completa debe tener menos de 72+8 caracteres.
+  sin punto final, sin acentos; la línea completa debe tener como máximo 72 caracteres.
   Sé específico; nunca "changes", "fixes", "update", "wip", "final" ni "fix bug".
   Ejemplo: fix(mailchimp): validate newsletter subscription requests
 
@@ -706,7 +710,27 @@ def add_refs(commit, issue_id):
   return f"{header}{sep}{resto}\n\nRefs: #{issue_id}"
 
 
-def errores_cabecera(header):
+def limite_cabecera(issue_id):
+  """Máximo de la cabecera final: 72+8 si lleva '[<id>]', 72 si no."""
+  return HEADER_MAX if issue_id else HEADER_GEN_MAX
+
+
+def recortar_cabecera(commit, maximo=HEADER_GEN_MAX):
+  """Garantiza que la cabecera no supere 'maximo': recorta la descripción por palabras."""
+  header, sep, resto = commit.partition("\n")
+  if len(header) <= maximo:
+    return commit
+  corte = header[: maximo + 1]
+  # Se corta en el último espacio que no rompa el prefijo '<tipo>(<ámbito>): [id]'
+  inicio = len(re.match(r"^[^:]+:\s*(?:\[\d+\]\s*)?", header).group(0)) if re.match(r"^[^:]+:", header) else 0
+  pos = corte.rfind(" ")
+  nuevo = corte[:pos] if pos > inicio else header[:maximo]
+  nuevo = re.sub(r"[\s,;:.-]+$", "", nuevo)
+  print(f"Aviso: la cabecera tenía {len(header)} caracteres; se recortó a {len(nuevo)} (máximo {maximo})")
+  return f"{nuevo}{sep}{resto}"
+
+
+def errores_cabecera(header, maximo=HEADER_GEN_MAX):
   """Lista de incumplimientos de la convención en la cabecera del commit."""
   errores = []
   m = HEADER_RE.match(header)
@@ -714,8 +738,8 @@ def errores_cabecera(header):
     errores.append("no sigue '<tipo>(<ámbito>): <descripción>' con un tipo válido")
     return errores
   desc = m.group(3)
-  if len(header) >= HEADER_MAX:
-    errores.append(f"la cabecera tiene {len(header)} caracteres (debe ser < {HEADER_MAX})")
+  if len(header) > maximo:
+    errores.append(f"la cabecera tiene {len(header)} caracteres (máximo {maximo})")
   if desc[:1].isupper():
     errores.append("la descripción debe empezar en minúscula")
   if desc.endswith("."):
@@ -1235,10 +1259,10 @@ def main(argv=None):
   issue_id = issue_id_de_rama(rama)
   if issue_id:
     print(f"Rama con ID de tarea: se añadirá '[{issue_id}]' a la cabecera y 'Refs: #{issue_id}' al commit")
-    # El prefijo '[<id>] ' lo añade el script; el modelo debe dejarle sitio dentro del límite
+    # El prefijo '[<id>] ' lo añade el script después y tiene sus +8 aparte (límite final 72+8)
     system_prompt += (
       f"\nLa cabecera llevará además el prefijo '[{issue_id}] ' tras '): ' (se añade automáticamente, no lo escribas): "
-      f"la cabecera sin él debe tener menos de {HEADER_MAX - len(issue_id) - 3} caracteres.\n"
+      f"no lo cuentes: la cabecera que escribes debe tener como máximo {HEADER_GEN_MAX} caracteres.\n"
     )
   # La rama solo se valida al generar un commit nuevo (no con --commit <id>)
   avisos = [] if commit_id else avisos_rama(rama)
@@ -1300,9 +1324,11 @@ def main(argv=None):
   else:
     best = scored[0]
     commit, summary = parse_response(best["output"])
-    commit = add_refs(normalizar_commit(commit), issue_id)
+    # Generado: máx. 72 sin el ID; final con '[<id>] ' añadido: máx. 72+8
+    commit = recortar_cabecera(normalizar_commit(commit), HEADER_GEN_MAX)
+    commit = recortar_cabecera(add_refs(commit, issue_id), limite_cabecera(issue_id))
     print(f"\n{commit}\n")
-    errores = errores_cabecera(commit.split("\n", 1)[0])
+    errores = errores_cabecera(commit.split("\n", 1)[0], limite_cabecera(issue_id))
     if errores:
       print("Aviso: el commit generado no cumple la convención: " + "; ".join(errores))
     mostrar_avisos_rama(rama, avisos, commit, issue_id)
