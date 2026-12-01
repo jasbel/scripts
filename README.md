@@ -428,6 +428,8 @@ remotos).
 ```bash
 cd ~/projects/symfony-sites/sites/solocruceros.com/DDD/1_Presentation/Web/symfony_home
 xtool replicate cl me             # HEAD -> symfony_chile y symfony_mediterraneo
+xtool replicate latam             # HEAD -> mx co cl cr
+xtool replicate europa --stash    # cambios sin commitear -> me is lu (home es el origen)
 xtool replicate cl me abc1234     # ese commit concreto
 xtool replicate all --stash       # cambios sin commitear -> los 8 destinos fijados (y al origen)
 xtool replicate cl me -y          # además commitea+pushea cada destino con git-diff -y
@@ -437,6 +439,13 @@ Aliases de destino: `cl co cr mx home is lu me` (también el nombre
 completo, p.ej. `symfony_chile`) y `all` (los destinos fijados menos el
 origen). Con la clave `destinos` en la configuración cada alias y `all`
 van SIEMPRE a su ruta fijada — nunca a un homónimo del otro árbol.
+
+Grupos por región: `latam` (`mx co cl cr`) y `europa` (`sc me is lu`). El
+origen se infiere del directorio actual (el app `symfony_*` que lo
+contiene, aunque estés en una subcarpeta) y se omite del grupo sin error:
+parado en `symfony_colombia`, `latam` replica a `mx cl cr`; parado en
+`symfony_home`, `latam` replica a los 4 y `europa` a `me is lu`. Se pueden
+combinar con aliases sueltos (`latam me`) sin duplicar destinos.
 
 - **`--stash`**: replica los cambios sin commitear del origen, untracked
   incluido: crea `git stash push -u`, captura el SHA, lo aplica de vuelta

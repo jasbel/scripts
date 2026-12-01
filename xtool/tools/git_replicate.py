@@ -21,6 +21,19 @@ symfony_chile):
   all -> los destinos fijados con 'destinos' (menos el origen); sin
          'destinos', todos los symfony_* de las raíces configuradas
 
+Grupos por región (el origen se infiere del directorio actual y se omite
+solo, sin error; el resto del grupo se replica igual):
+
+  latam  -> mx co cl cr   (symfony_mexico, _colombia, _chile, _costarica)
+  europa -> sc me is lu   (symfony_home, _mediterraneo, _islasgriegas, _lujo)
+
+  p.ej. parado en symfony_colombia, 'latam' replica a mx cl cr; parado en
+  symfony_home, 'latam' replica a los 4 y 'europa' a me is lu. Se combinan
+  con aliases sueltos ('latam me') sin duplicar destinos.
+
+El origen es el app symfony_* que contiene el directorio actual: se puede
+lanzar desde cualquier subcarpeta (p.ej. symfony_home/src/Controller).
+
 Los destinos se buscan como <raíz>/symfony_<app> en
 ~/.config/xtool/replicate.json (o la ruta de la variable de entorno
 GIT_REPLICATE_CONFIG). Solo las raíces PRINCIPALES: los clones de
@@ -79,6 +92,8 @@ a mano.
 
 Ejemplos (parado en .../Web/symfony_home):
   xtool replicate cl me             # HEAD -> symfony_chile y symfony_mediterraneo
+  xtool replicate latam             # HEAD -> mx co cl cr
+  xtool replicate europa --stash    # cambios sin commitear -> me is lu (home es el origen)
   xtool replicate all --stash       # cambios sin commitear -> los destinos fijados (y al origen)
   xtool replicate cl me abc1234 -y  # ese commit, commitea y pushea en cada destino
 
@@ -122,6 +137,12 @@ ALIAS = {
   "me": "symfony_mediterraneo", "mediterraneo": "symfony_mediterraneo", "symfony_mediterraneo": "symfony_mediterraneo",
 }
 
+# Grupos por región: se expanden a sus apps y omiten el origen en silencio
+GRUPOS = {
+  "latam": ("symfony_mexico", "symfony_colombia", "symfony_chile", "symfony_costarica"),
+  "europa": ("symfony_home", "symfony_mediterraneo", "symfony_islasgriegas", "symfony_lujo"),
+}
+
 EJEMPLO_CONFIG = """{
   "raices": [
     "~/projects/symfony-sites/sites/solocruceros.com/DDD/1_Presentation/Web",
@@ -139,7 +160,26 @@ EJEMPLO_CONFIG = """{
   }
 }"""
 
-USO = "Uso: xtool replicate <alias...> [commit] [--stash] [-y] [--yes] [--no-force]"
+USO = "Uso: xtool replicate <alias|latam|europa|all...> [commit] [--stash] [-y] [--yes] [--no-force]"
+
+
+def es_destino(tok: str) -> bool:
+  """True si el token es un alias, un grupo o 'all'."""
+  return tok in ALIAS or tok in GRUPOS or tok == "all"
+
+
+def inferir_app_origen(cwd: Path, repo: Path) -> Path:
+  """Directorio del app origen: el ancestro symfony_* más cercano al cwd.
+
+  Permite lanzar desde una subcarpeta del app. Si no hay ninguno dentro del
+  repo, se usa el cwd tal cual (comportamiento previo).
+  """
+  for d in (cwd, *cwd.parents):
+    if d == repo or repo not in d.parents:
+      break
+    if d.name.startswith("symfony_"):
+      return d
+  return cwd
 
 
 def mostrar_ruta(ruta: Path) -> str:
@@ -238,7 +278,7 @@ def resolver_commit(origen_repo: Path, commit_arg, stash: bool):
     sha = out("git", "rev-parse", "--verify", f"{commit_arg}^{{commit}}", cwd=origen_repo).strip()
     if not sha:
       print(f"ERROR: '{commit_arg}' no es un commit de {mostrar_ruta(origen_repo)}")
-      print(f"       (ni un alias conocido: {', '.join(sorted(set(ALIAS.values()) | {'all'}))})")
+      print(f"       (ni un alias conocido: {', '.join(sorted(set(ALIAS.values()) | set(GRUPOS) | {'all'}))})")
       return None, None
     return sha, "parámetro"
 
@@ -287,32 +327,54 @@ def resolver_targets(targets, raices, origen_dir: Path, destinos):
           for sub in sorted(raiz.iterdir()):
             if sub.is_dir() and sub.name.startswith("symfony_"):
               agregar(t, sub.name, sub)
+    elif t in GRUPOS:
+      for app in GRUPOS[t]:
+        destino, error = resolver_app(t, app, raices, origen_dir, destinos)
+        if destino == origen_dir:
+          print(f"==> {t}: se omite {app} (es el origen)")
+        elif error:
+          errores.append(error)
+        else:
+          agregar(t, app, destino)
     else:
       app = ALIAS[t]
-      if app in destinos:
-        destino = destinos[app]
-        if destino == origen_dir:
-          errores.append(f"{t}: {app} es el directorio de origen")
-          continue
-        if not destino.is_dir():
-          errores.append(f"{t}: {app} fijado en 'destinos' no existe: {mostrar_ruta(destino)}")
-          continue
+      destino, error = resolver_app(t, app, raices, origen_dir, destinos)
+      if destino == origen_dir:
+        errores.append(f"{t}: {app} es el directorio de origen")
+      elif error:
+        errores.append(error)
+      else:
         agregar(t, app, destino)
-        continue
-      candidatos = [raiz / app for raiz in raices if (raiz / app).is_dir()]
-      candidatos = [c for c in candidatos if c != origen_dir]
-      if not candidatos:
-        errores.append(f"{t}: {app} no existe en las raíces configuradas (o es el origen)")
-        continue
-      hermanos = [c for c in candidatos if c.parent == origen_dir.parent]
-      elegido = (hermanos or candidatos)[0]
-      if len(candidatos) > 1:
-        print(f"AVISO: {t} ({app}) existe en varias raíces; se elige {mostrar_ruta(elegido)}:")
-        for c in candidatos:
-          print(f"    {mostrar_ruta(c)}")
-      agregar(t, app, elegido)
 
   return pedidos, errores
+
+
+def resolver_app(token, app, raices, origen_dir: Path, destinos):
+  """Resuelve un app a su directorio. Devuelve (destino, error).
+
+  Si el app resuelve al propio origen devuelve (origen_dir, None) para que
+  el llamador decida (error en alias suelto, omisión en grupo).
+  """
+  if app in destinos:
+    destino = destinos[app]
+    if destino == origen_dir:
+      return origen_dir, None
+    if not destino.is_dir():
+      return None, f"{token}: {app} fijado en 'destinos' no existe: {mostrar_ruta(destino)}"
+    return destino, None
+  todos = [raiz / app for raiz in raices if (raiz / app).is_dir()]
+  candidatos = [c for c in todos if c != origen_dir]
+  if not candidatos:
+    if origen_dir in todos:
+      return origen_dir, None
+    return None, f"{token}: {app} no existe en las raíces configuradas"
+  hermanos = [c for c in candidatos if c.parent == origen_dir.parent]
+  elegido = (hermanos or candidatos)[0]
+  if len(candidatos) > 1:
+    print(f"AVISO: {token} ({app}) existe en varias raíces; se elige {mostrar_ruta(elegido)}:")
+    for c in candidatos:
+      print(f"    {mostrar_ruta(c)}")
+  return elegido, None
 
 
 def validar_destino(alias, app, destino: Path, no_force: bool, push: bool):
@@ -440,7 +502,7 @@ def main(argv=None):
 
   targets, commit_arg = [], None
   for tok in resto:
-    if tok in ALIAS or tok == "all":
+    if es_destino(tok):
       targets.append(tok)
     elif commit_arg is None:
       commit_arg = tok
@@ -451,7 +513,7 @@ def main(argv=None):
     print("ERROR: indica al menos un destino.")
     if commit_arg:
       print(f"       ('{commit_arg}' se interpretó como <commit>, no como destino)")
-    print(f"Aliases: {' '.join(sorted(set(ALIAS.values())))} | all")
+    print(f"Aliases: {' '.join(sorted(set(ALIAS.values())))} | {' | '.join(GRUPOS)} | all")
     return 1
   if stash and commit_arg:
     print("ERROR: --stash no se combina con <commit> (elige una sola fuente de cambios).")
@@ -463,14 +525,14 @@ def main(argv=None):
     print("ERROR: el directorio actual no es un repo git (ejecuta desde el app origen).")
     return 1
   origen_repo = Path(top.stdout.strip())
-  origen_dir = Path.cwd().resolve()
+  origen_dir = inferir_app_origen(Path.cwd().resolve(), origen_repo.resolve())
   origen_sub = subdir_relativo(origen_dir, origen_repo)
   if not origen_sub:
     print(f"ERROR: estás en la raíz del repo ({mostrar_ruta(origen_repo)}); ejecuta desde dentro de un app")
     print("p.ej. .../Web/symfony_home, para replicar su contenido a los demás apps.")
     return 1
   rama_origen = out("git", "branch", "--show-current", cwd=origen_repo).strip() or "(detached)"
-  print(f"==> Origen: {origen_sub} en {mostrar_ruta(origen_repo)} (rama: {rama_origen})")
+  print(f"==> Origen: {origen_dir.name} ({origen_sub}) en {mostrar_ruta(origen_repo)} (rama: {rama_origen})")
 
   raices, destinos = cargar_config()
   if raices is None:
