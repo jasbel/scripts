@@ -612,6 +612,28 @@ xtool pdf2doc a.pdf b.pdf c.pdf    # varios a la vez
 - Acepta rutas absolutas o relativas desde cualquier directorio; la salida
   siempre queda junto al PDF de origen.
 
+## md-images
+
+`xtool md-images` extrae las imágenes base64 incrustadas en un Markdown
+(típico de las exportaciones de Google Docs) a archivos y reemplaza cada
+`data:` URI por su ruta relativa. Por defecto van a `<nombre>/img/` junto al
+`.md`, que se sobrescribe dejando un respaldo `.md.bak`.
+
+```bash
+xtool md-images docs/analisis.md             # → docs/analisis/img/*.png y el .md enlaza ./analisis/img/…
+xtool md-images a.md b.md                    # varios a la vez
+xtool md-images docs/analisis.md --dry-run   # solo muestra qué haría
+xtool md-images doc.md --out assets/img --output doc-limpio.md
+```
+
+- Soporta referencias (`[image1]: <data:image/png;base64,…>`) e imágenes en
+  línea (`![alt](data:image/png;base64,…)`).
+- El nombre del archivo sale del id de la referencia o del alt (slug); si no
+  hay, `image<N>`. Los repetidos llevan sufijo `-2`, `-3`…
+- `--out <dir>` / `--output <md>`: carpeta de imágenes y Markdown de salida
+  (solo con un único archivo); `--no-backup` no crea el `.md.bak`.
+- Re-ejecutarlo sobre un `.md` ya limpio no hace nada.
+
 ## images
 
 `xtool images` optimiza imágenes (JPG, PNG, WebP, SVG) para web con las
@@ -649,6 +671,56 @@ xtool images -H 64 --to-webp icono.svg  # 64 de alto, ancho proporcional, en Web
   `--yes` no pide confirmaciones.
 - Al buscar imágenes se saltan las salidas `*-opt.*` y directorios como
   `node_modules`, `.git`, `vendor` (re-ejecutar en un directorio es seguro).
+
+## images-mojo
+
+**Experimental.** `xtool images-mojo` es una alternativa a `xtool images` para
+experimentar con [Mojo](https://mojolang.org): ImageMagick decodifica la imagen
+a RGBA crudo de 8 bits, un kernel en Mojo
+([`xtool/mojo/images/resize.mojo`](xtool/mojo/images/resize.mojo)) la
+redimensiona (Lanczos3 separable, SIMD y multihilo, alfa premultiplicado) y
+ImageMagick la vuelve a codificar; terminan los mismos optimizadores que
+`images` (jpegoptim, pngquant, oxipng, cwebp).
+
+Instalar Mojo (espacio de usuario, sin sudo; no es dependencia del proyecto):
+
+```bash
+uv tool install mojo --with-executables-from mojo-compiler   # deja `mojo` en ~/.local/bin
+mojo --version
+```
+
+El binario se compila solo en el primer uso (y cuando cambia `resize.mojo`) y
+queda cacheado en `~/.cache/xtool/mojo/resize` (o `$XDG_CACHE_HOME`).
+
+```bash
+xtool images-mojo --2x header.png              # → header-2x-mojo-opt.png
+xtool images-mojo -w 800 --to-webp fotos/      # → *-800w-mojo-opt.webp
+xtool images-mojo --bench -w 1000 foto.jpg     # Mojo vs ImageMagick, no escribe nada
+xtool images-mojo --bench --2x --reps 10 foto.jpg
+```
+
+- Flags: `--2x`, `--1.5x`, `--scale N`, `-w N`, `-H N`, `-q N`, `--to-webp`,
+  `--force`, `--dry`, `--yes` (igual que en `images`). Siempre hace falta un
+  escalado: sin redimensionar no hay trabajo para Mojo.
+- Las salidas llevan `-mojo` antes de `-opt` (`foto-2x-mojo-opt.jpg`), así
+  conviven con las de `xtool images` (`foto-2x-opt.jpg`) para compararlas.
+- `--bench`: mide el kernel Mojo (solo cómputo y proceso completo) contra
+  `magick -filter Lanczos -resize` sobre la misma entrada cruda (mínimo de
+  `--reps` repeticiones, default 5) y muestra el PSNR entre ambas salidas.
+- El kernel le gana con holgura a `magick -resize` (≈10–20× en cómputo, ≈3×
+  contando lanzar el proceso y la E/S), pero el tiempo total del comando lo
+  dominan la decodificación/codificación y los optimizadores, así que de punta
+  a punta tarda casi lo mismo que `images`.
+- Resultado: con el mismo filtro, PSNR ≈ 53 dB contra ImageMagick
+  (indistinguible). `images` usa el filtro por defecto de ImageMagick (al
+  ampliar suele ser más suave), así que con `--2x` las salidas de
+  `images-mojo` pueden ser algo más nítidas y pesar un poco más.
+- Limitaciones: sin SVG (se saltan con aviso; usa `images`), sin `--info` ni
+  `--lossless`, salida siempre de 8 bits por canal, solo el primer frame, y
+  el redondeo de medidas puede diferir en 1 px del de ImageMagick. Usa una API
+  privada de Mojo (`std.runtime._asyncrt.TaskGroup`, porque `parallelize` se
+  movió al paquete MAX), así que una versión nueva de Mojo puede romper la
+  compilación (probado con Mojo 1.2.0).
 
 ## info
 
