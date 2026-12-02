@@ -638,9 +638,10 @@ xtool md-images doc.md --out assets/img --output doc-limpio.md
 
 `xtool images` optimiza imágenes (JPG, PNG, WebP, SVG) para web con las
 herramientas nativas del sistema (imagemagick, jpegoptim, pngquant, oxipng,
-cwebp). La original nunca se modifica: la salida se crea junto a ella con
-sufijo `-opt` (`foto.jpg` → `foto-opt.jpg`; con escala `foto-2x-opt.jpg`;
-con ancho fijo `foto-800w-opt.jpg`).
+cwebp). Por defecto la original no se modifica: la salida se crea junto a
+ella con sufijo `-opt` (`foto.jpg` → `foto-opt.jpg`; con escala
+`foto-2x-opt.jpg`; con ancho fijo `foto-800w-opt.jpg`). Con `--replace` se
+sobrescribe la original.
 Si faltan herramientas, ofrece instalarlas (brew, o `sudo apt` como fallback).
 
 ```bash
@@ -652,6 +653,7 @@ xtool images --dry                      # solo listar qué se haría
 xtool images --info logo.svg            # proporción y medidas sugeridas
 xtool images -w 512 logo.svg            # SVG → PNG de 512 de ancho (alto proporcional)
 xtool images -H 64 --to-webp icono.svg  # 64 de alto, ancho proporcional, en WebP
+xtool images --replace assets/          # optimiza en sitio, sin copias -opt
 ```
 
 - `--2x` / `--1.5x` / `--scale N`: escalar antes de optimizar.
@@ -669,6 +671,12 @@ xtool images -H 64 --to-webp icono.svg  # 64 de alto, ancho proporcional, en Web
 - `-q N`: calidad JPG/WebP (default 82); `--lossless` optimiza sin pérdida.
 - `--to-webp`: salida convertida a WebP; `--force` sobrescribe `-opt` existentes;
   `--yes` no pide confirmaciones.
+- `--replace`: reemplaza la original por la optimizada. Se genera en un
+  temporal y solo al terminar pisa la original (si falla, queda intacta).
+  Con `--to-webp` crea `foto.webp` y borra `foto.jpg`. Los SVG se saltan
+  (no se sustituye un vector por un raster). Sin redimensionar, si el
+  resultado pesa más se conserva la original. Ojo: con `--2x`/`-w` re-ejecutar
+  vuelve a escalar.
 - Al buscar imágenes se saltan las salidas `*-opt.*` y directorios como
   `node_modules`, `.git`, `vendor` (re-ejecutar en un directorio es seguro).
 

@@ -1,7 +1,8 @@
 """Optimiza imágenes (JPG, PNG, WebP, SVG) para web creando copias *-opt junto a la original.
 
-La original nunca se modifica: el resultado lleva el mismo nombre con sufijo
--opt (foto.jpg → foto-opt.jpg). Con --2x/--1.5x se escala primero (retina) y
+Por defecto la original no se modifica: el resultado lleva el mismo nombre con
+sufijo -opt (foto.jpg → foto-opt.jpg). Con --replace se sobrescribe la
+original con la versión optimizada. Con --2x/--1.5x se escala primero (retina) y
 luego se optimiza (foto.jpg → foto-2x-opt.jpg). Con --width/--height se
 redimensiona a un ancho/alto exacto y la otra medida se calcula sola
 manteniendo la proporción (foto.jpg → foto-800w-opt.jpg).
@@ -35,6 +36,10 @@ Flags:
   -q, --quality N  Calidad JPG/WebP, default 82 (en PNG acota pngquant)
   --lossless       Sin pérdida: JPG/PNG solo strip + optimizadores lossless
   --to-webp        Convertir la salida a WebP (foto.jpg → foto-opt.webp)
+  --replace        Reemplazar la original por la optimizada (sin copia -opt).
+                   Con --to-webp crea foto.webp y borra foto.jpg. Los SVG se
+                   saltan (no se sustituye un vector por un raster). Si sin
+                   redimensionar el resultado pesa más, se conserva la original
   --force          Sobrescribir salidas -opt existentes
   --dry            Solo listar qué se haría, sin escribir nada
   --yes            No pedir confirmaciones (ni para instalar herramientas)
@@ -45,6 +50,7 @@ Ejemplos:
   xtool images --2x --force header.png
   xtool images --to-webp -q 80 banner.png
   xtool images -H 64 --to-webp icono.svg  # 64 de alto, ancho proporcional
+  xtool images --replace assets/          # optimiza en sitio, sin copias -opt
 """
 
 import math
@@ -106,7 +112,7 @@ def _parse(argv):
   """Separa flags de rutas. Devuelve (opts, paths)."""
   opts = {"scale": None, "width": None, "height": None, "quality": 82,
           "lossless": False, "to_webp": False, "info": False,
-          "dry": False, "force": False, "yes": False}
+          "dry": False, "force": False, "yes": False, "replace": False}
   paths = []
   only_paths = False
   i = 0
@@ -162,6 +168,8 @@ def _parse(argv):
       opts["to_webp"] = True
     elif a == "--dry":
       opts["dry"] = True
+    elif a == "--replace":
+      opts["replace"] = True
     elif a == "--force":
       opts["force"] = True
     elif a == "--yes":
@@ -229,6 +237,9 @@ def _dst_for(src: Path, opts):
     ext = ".png"  # el SVG se rasteriza
   else:
     ext = src.suffix.lower()
+  if opts["replace"]:
+    # Misma extensión (respetando mayúsculas) → se sobrescribe la original.
+    return src if ext == src.suffix.lower() else src.with_suffix(ext)
   return src.with_name(f"{src.stem}{_size_tag(opts)}-opt{ext}")
 
 
@@ -571,7 +582,8 @@ def main(argv=None):
   except ValueError as e:
     print(f"✗ {e}")
     print("Uso: xtool images [--2x|--1.5x|--scale N|-w N|-H N] [-q N] [--lossless]")
-    print("              [--to-webp] [--info] [--dry] [--force] [--yes] <archivo|directorio>...")
+    print("              [--to-webp] [--replace] [--info] [--dry] [--force] [--yes]")
+    print("              <archivo|directorio>...")
     return 1
 
   errors = []
@@ -602,12 +614,16 @@ def main(argv=None):
 
   work, seen_dst = [], set()
   for src in files:
+    if opts["replace"] and _is_svg(src):
+      print(f"– {os.path.normpath(src)}: SVG saltado con --replace (no se sustituye"
+            " un vector por un raster)")
+      continue
     dst = _dst_for(src, opts)
     key = str(dst.resolve())
     if key in seen_dst:
       print(f"✗ {os.path.normpath(src)}: colisión de destino con otra imagen ({dst.name})")
       errors.append(dst.name)
-    elif dst.exists() and not opts["force"]:
+    elif dst != src and dst.exists() and not opts["force"]:
       print(f"– {os.path.normpath(src)} → {dst.name}: ya existe (usar --force)")
     else:
       seen_dst.add(key)
@@ -615,9 +631,13 @@ def main(argv=None):
 
   if opts["dry"]:
     if work:
-      print("\n--dry: se crearían:")
+      print("\n--dry: se reemplazarían:" if opts["replace"] else "\n--dry: se crearían:")
       for src, dst in work:
-        print(f"  {os.path.normpath(src)} → {os.path.normpath(dst)}")
+        if dst == src:
+          print(f"  {os.path.normpath(src)} (en sitio)")
+        else:
+          extra = " (se borra la original)" if opts["replace"] else ""
+          print(f"  {os.path.normpath(src)} → {os.path.normpath(dst)}{extra}")
     else:
       print("Nada que hacer.")
     return 1 if errors else 0
@@ -626,7 +646,8 @@ def main(argv=None):
     print("Nada que hacer.")
     return 1 if errors else 0
 
-  if scan_mode and not opts["yes"] and not _ask(f"\n¿Optimizar {len(work)} imágenes?"):
+  verb = "Reemplazar (sobrescribe las originales)" if opts["replace"] else "Optimizar"
+  if scan_mode and not opts["yes"] and not _ask(f"\n¿{verb} {len(work)} imágenes?"):
     print("Cancelado.")
     return 1
 
@@ -636,11 +657,27 @@ def main(argv=None):
   done, failed = 0, []
   total_in = total_out = 0
   with tempfile.TemporaryDirectory(prefix="xtool-images-") as tmp:
-    for src, dst in work:
+    for i, (src, dst) in enumerate(work):
       rel = os.path.normpath(src)
       try:
-        _optimize(src, dst, opts, tmp)
-        size_in, size_out = src.stat().st_size, dst.stat().st_size
+        size_in = src.stat().st_size
+        if opts["replace"]:
+          # Se genera aparte y solo al final se pisa la original: si algo
+          # falla a mitad, la original queda intacta.
+          out = Path(tmp) / f"replace-{i}{dst.suffix}"
+          _optimize(src, out, opts, tmp)
+          size_out = out.stat().st_size
+          if dst == src and size_out >= size_in and not _resize_geom(opts):
+            print(f"– {rel}: ya estaba optimizada ({_fmt_size(size_in)}), se conserva")
+            total_in, total_out = total_in + size_in, total_out + size_in
+            done += 1
+            continue
+          shutil.copyfile(out, dst)  # conserva permisos del archivo existente
+          if dst != src:
+            src.unlink()
+        else:
+          _optimize(src, dst, opts, tmp)
+          size_out = dst.stat().st_size
         dims = _raster_size(dst)
         dims = f"{dims[0]:g}×{dims[1]:g}, " if dims else ""
         if _is_svg(src):
@@ -650,14 +687,15 @@ def main(argv=None):
           total_in, total_out = total_in + size_in, total_out + size_out
           pct = (1 - size_out / size_in) * 100 if size_in else 0.0
           sign = "-" if pct >= 0 else "+"
-          print(f"✓ {rel} → {os.path.normpath(dst)}  "
+          target = "(reemplazada)" if dst == src else os.path.normpath(dst)
+          print(f"✓ {rel} → {target}  "
                 f"({dims}{_fmt_size(size_in)} → {_fmt_size(size_out)}, {sign}{abs(pct):.0f}%)")
         done += 1
       except (RuntimeError, OSError) as e:
         print(f"✗ {rel}: {e}")
         failed.append(rel)
 
-  summary = f"\n✓ {done} optimizada(s)"
+  summary = f"\n✓ {done} {'reemplazada(s)' if opts['replace'] else 'optimizada(s)'}"
   if total_in:
     summary += f" · {_fmt_size(total_in)} → {_fmt_size(total_out)}"
     pct = (1 - total_out / total_in) * 100
