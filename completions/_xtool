@@ -16,6 +16,7 @@ fallback=(
   'git-cherry-origin:Cambia temporalmente el origen por defecto de git-cherry'
   'git-deploy:Despliega commits del repo a los clones de preproducción'
   'git-diff:Genera un mensaje de commit Conventional Commits con IA'
+  'git-pick:Cherry-pick de commits a otra rama y push, sin salir de la actual'
   'git-replicate:Replica un commit del app actual a otros apps symfony_*'
   'info:Muestra información del arsenal xtool'
   'kill-port:Termina el proceso que ocupa un puerto TCP'
@@ -90,6 +91,29 @@ case $state in
         if [[ $state == hash ]]; then
           hashes=(${(f)"$(git log --format='%h:%s' -10 2>/dev/null)"})
           hashes+=('HEAD:HEAD actual' 'HEAD~1:commit previo' 'HEAD~2:hace dos commits')
+          _describe -t hashes 'commit o rango' hashes
+        fi
+        ;;
+      git-pick|pick)
+        _arguments \
+          '--out[rama destino]:rama:->branch' \
+          '--no-push[aplica en la rama local pero no pushea]' \
+          '(-r --remote)'{-r,--remote}'[remoto (default: origin)]:remoto:($(git remote 2>/dev/null))' \
+          '-x[añade "cherry picked from commit" al mensaje]' \
+          '(-y --yes)'{-y,--yes}'[acepta el destino inferido sin preguntar]' \
+          '--history[historial de destinos de este repo]' \
+          '--forget[quita una rama del historial]:rama:->branch' \
+          '(-h --help)'{-h,--help}'[ayuda]' \
+          '1:rama destino:->branch' \
+          '*:commit o rango:->hash'
+        if [[ $state == branch ]]; then
+          local -a branches
+          branches=(${(f)"$(git for-each-ref --format='%(refname:lstrip=2)' refs/heads 2>/dev/null)"})
+          branches+=(${(f)"$(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes 2>/dev/null)"})
+          _describe -t branches 'rama destino' branches
+        elif [[ $state == hash ]]; then
+          hashes=(${(f)"$(git log --format='%h:%s' -10 2>/dev/null)"})
+          hashes+=('HEAD:HEAD actual' 'HEAD~1:commit previo')
           _describe -t hashes 'commit o rango' hashes
         fi
         ;;

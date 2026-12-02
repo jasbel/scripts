@@ -50,7 +50,7 @@ x kill-port 3000      # alias corto de xtool
 El arsenal funciona en los tres OS; particularidades por comando:
 
 - **Núcleo y git-\*** (CLI, `update`, `info`, `git-diff`, `git-cherry`,
-  `git-deploy`, `git-separe`): portables. En Windows los ejecutables son
+  `git-deploy`, `git-pick`, `git-separe`): portables. En Windows los ejecutables son
   `x.exe` / `xtool.exe`.
 - **kill-port**: usa `lsof` si existe, luego contenedores Docker y por último
   psutil — el fallback lo hace funcionar en los tres OS.
@@ -90,6 +90,7 @@ xtool diff            # = xtool git-diff
 xtool cherry          # = xtool git-cherry
 xtool cherry-origin   # = xtool git-cherry-origin
 xtool deploy          # = xtool git-deploy
+xtool pick            # = xtool git-pick
 xtool replicate       # = xtool git-replicate
 xtool separe          # = xtool git-separe
 ```
@@ -505,6 +506,46 @@ latam) se prefiere el hermano del Web del origen:
   }
 }
 ```
+
+## git-pick
+
+`xtool git-pick [--out] <rama_destino> [commit|rango ...]` hace cherry-pick de
+commits a otra rama y la pushea **sin salir de la rama actual** (usa un
+`git worktree` temporal, tu directorio de trabajo no se toca).
+
+```bash
+xtool pick feature/issue-43088/print-web-budget         # HEAD de la rama actual
+xtool pick --out feature/issue-43088/print-web-budget   # equivalente
+xtool pick feature/x a1b2c3d e4f5g6h                    # varios commits
+xtool pick feature/x HEAD~3..HEAD                       # un rango
+xtool pick feature/x --no-push                          # aplica sin pushear
+xtool pick                                              # destino inferido (último de este repo)
+xtool pick -y                                           # acepta el inferido sin preguntar
+xtool pick - HEAD~2..HEAD                               # infiere destino + commits explícitos
+xtool pick --history                                    # historial de destinos del repo
+xtool pick --forget feature/x                           # quita una rama del historial
+```
+
+**Destino inferido.** Cada destino usado se guarda por repo (raíz de
+`git rev-parse --show-toplevel`) en un SQLite en
+`~/.local/state/xtool/xtool.db` (respeta `XDG_STATE_HOME`). Con solo
+`xtool pick` se muestra el último destino de ese repo y el historial:
+`Enter` lo acepta, un número elige otro del historial, escribir una rama la
+usa ahí mismo (y pasa a ser el nuevo último), `q` cancela. Sin historial,
+pide la rama. Sin terminal (scripts), requiere `-y` o la rama explícita.
+
+- Origen por defecto: la rama actual y su commit actual (`HEAD`).
+- Hace `fetch` de la rama destino; si solo existe en el remoto la crea local
+  con tracking. Si el remoto va por delante, fast-forward; si divergieron,
+  aborta sin tocar nada.
+- Omite los commits que ya están en la rama destino (mismo commit o mismo
+  patch-id), así que relanzarlo es seguro.
+- Si la rama ya está en checkout en otro worktree, usa ese (debe estar limpio).
+- Si hay conflicto, deja el worktree temporal y muestra los pasos para
+  resolver, continuar, pushear y eliminar el worktree.
+- Opciones: `--no-push`, `-r/--remote <remoto>` (default `origin`), `-x`
+  (añade "cherry picked from commit ..." al mensaje), `-y/--yes`,
+  `--history`, `--forget <rama>`.
 
 ## git-separe
 

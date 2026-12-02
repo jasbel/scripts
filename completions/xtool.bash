@@ -16,7 +16,7 @@ _xtool() {
   commands="$(xtool 2>/dev/null | awk '/^Comandos disponibles:/{f=1;next} f&&NF{print $1}')"
   if [[ -z "$commands" ]]; then
     # Fallback estático si xtool no responde
-    commands="emails git-cherry git-deploy git-diff git-replicate kill-port"
+    commands="emails git-cherry git-deploy git-diff git-pick git-replicate kill-port"
   fi
   commands="$commands help"
 
@@ -53,6 +53,18 @@ _xtool() {
       else
         # Commit o rango: hashes recientes del repo actual + atajos útiles
         COMPREPLY=( $(compgen -W "HEAD HEAD~1 HEAD~2 HEAD~3 $(git log --format='%h' -10 2>/dev/null)" -- "$cur") )
+      fi
+      ;;
+    git-pick|pick)
+      if [[ "$prev" == "--forget" ]]; then
+        COMPREPLY=( $(compgen -W "$(xtool pick --history 2>/dev/null | awk '/^ +[0-9]+\)/{print $2}')" -- "$cur") )
+      elif [[ "$prev" == "-r" || "$prev" == "--remote" ]]; then
+        COMPREPLY=( $(compgen -W "$(git remote 2>/dev/null)" -- "$cur") )
+      elif [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--out --no-push -r --remote -x -y --yes --history --forget -h --help" -- "$cur") )
+      else
+        # Ramas locales y remotas (sin prefijo del remoto) + atajos de commit
+        COMPREPLY=( $(compgen -W "$(git for-each-ref --format='%(refname:lstrip=2)' refs/heads 2>/dev/null) $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes 2>/dev/null) HEAD HEAD~1 HEAD~2" -- "$cur") )
       fi
       ;;
     git-replicate|replicate)
