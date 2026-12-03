@@ -47,8 +47,9 @@ saca también de ramas viejas que no siguen la convención: prefijo conocido
 número de 3+ dígitos como segmento (feature/login-45315, 45315-newsletter).
 
 Se valida la rama actual: si no sigue la convención, es genérica (changes,
-fixes, test, update...) o es protegida (main, master, production) se avisa
-y se propone un nombre con el comando 'git branch -m' para renombrarla.
+fixes, test, update...) o es protegida (production) se avisa y se propone
+un nombre con el comando 'git branch -m' para renombrarla. Las ramas
+principales (main, master, pre) no se validan.
 Es solo un aviso: no bloquea el commit ni el push de -y.
 
 Con --commit-push (o su forma corta -y), además de generar el mensaje se
@@ -140,7 +141,9 @@ PRICING_USD_PER_1M = {
 
 VALID_TYPES = ["feat", "fix", "security", "refactor", "perf", "test", "docs", "build", "ci", "chore", "style"]
 BRANCH_TYPES = ["feature", "fix", "hotfix", "refactor", "security", "docs", "test", "chore"]
-PROTECTED_BRANCHES = {"main", "master", "production"}
+# Ramas principales: no tienen que seguir la convención de nombre (no se avisa)
+MAIN_BRANCHES = {"main", "master", "pre"}
+PROTECTED_BRANCHES = {"production"}
 GENERIC_WORDS = {"changes", "change", "fixes", "fix", "test", "tests", "update", "updates", "wip", "misc", "temp", "tmp", "final"}
 # Tipo de commit -> tipo de rama sugerido
 COMMIT_TO_BRANCH_TYPE = {
@@ -769,7 +772,7 @@ def sugerir_rama(commit, issue_id):
 
 def avisos_rama(rama):
   """Devuelve la lista de avisos sobre el nombre de la rama (vacía si cumple)."""
-  if not rama:
+  if not rama or rama in MAIN_BRANCHES:
     return []
   if rama in PROTECTED_BRANCHES:
     return [f"'{rama}' es una rama protegida: no se deben hacer commits directos en ella"]

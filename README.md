@@ -178,9 +178,10 @@ xtool git-diff -a              # incluye json, yaml, .gitignore y test.py (--inc
   `--with-types` queda obsoleto (el ámbito ya va en la cabecera).
 - Valida la rama actual contra `<tipo>/issue-<id>/<descripcion-corta>`
   (tipos `feature|fix|hotfix|refactor|security|docs|test|chore`): si no
-  cumple, es genérica o es protegida (`main`, `master`, `production`) avisa
-  y propone un nombre con el `git branch -m` / `git switch -c` a ejecutar.
-  Es solo un aviso: no bloquea `-y`.
+  cumple, es genérica o es protegida (`production`) avisa y propone un
+  nombre con el `git branch -m` / `git switch -c` a ejecutar. Las ramas
+  principales (`main`, `master`, `pre`) no se validan. Es solo un aviso: no
+  bloquea `-y`.
 - Con `--commit <id>` se analiza el diff de ese commit (`git show`, admite
   hash, `HEAD~1`, rama, ...) en lugar del diff staged y se genera una
   descripción alternativa de sus cambios.
